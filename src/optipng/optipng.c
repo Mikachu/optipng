@@ -792,14 +792,29 @@ app_print_cntrl(int cntrl_code)
 static void
 app_progress(unsigned long current_step, unsigned long total_steps)
 {
+    static int pct_len, pct = -1;
+    int new_pct;
+
     /* There will be a potentially long wait, so flush the console output. */
     if (con_file != NULL)
         fflush(con_file);
 
-    /* A GUI application would normally update a progress bar. */
-    /* Here we ignore the progress info. */
-    if (current_step && total_steps)
+    if (con_file == NULL || !isatty(fileno(con_file)))
         return;
+
+    new_pct = total_steps ? (int)((100 * current_step) / total_steps) : 100;
+    if (pct == new_pct) return; /* avoid too many print calls */
+    pct = new_pct;
+    /* Erase the previous percentage, then print the new one. */
+    while (pct_len > 0) {
+        fputs("\b \b", con_file);
+        pct_len--;
+    }
+    if (pct < 100)
+        pct_len = fprintf(con_file, " (%d%%)", pct);
+    else /* done, don't print percentage */
+        pct = -1, pct_len = 0;
+    fflush(con_file);
 }
 
 /*

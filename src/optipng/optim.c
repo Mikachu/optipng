@@ -135,6 +135,7 @@ static struct
      * Valid for the whole file. */
     unsigned int status;
     int num_iterations;
+    int iteration;
     opng_foffset_t in_datastream_offset;
     opng_fsize_t in_file_size;
     opng_fsize_t in_idat_size;
@@ -158,6 +159,7 @@ static struct
     opng_fsize_t out_file_size;
     opng_fsize_t out_idat_size;
     png_uint_32 out_plte_trns_size;
+    png_uint_32 row_count, row_total;
     int allow_crt_chunk;
     int crt_chunk_is_idat;
     int is_optim_trial;
@@ -593,6 +595,19 @@ static void
 opng_init_write_data(void)
 {
     memset(&s_trial, 0, sizeof(s_trial));
+}
+
+/*
+ * Row-progress handler, called by libpng once per written row.
+ */
+static void
+opng_write_row(png_structp png_ptr, png_uint_32 row_number, int pass)
+{
+    (void)png_ptr; (void)row_number; (void)pass;
+    ++s_trial.row_count;
+    usr_progress((unsigned long)s_process.iteration * s_trial.row_total
+                 + s_trial.row_count,
+                 (unsigned long)s_process.num_iterations * s_trial.row_total);
 }
 
 /*
@@ -1155,8 +1170,19 @@ opng_write_file(FILE *outfile,
         /* Write the PNG stream. */
         opng_store_image_info(s_write_ptr, s_write_info_ptr, 1);
         opng_init_write_data();
+        if (s_image.interlace_type != PNG_INTERLACE_NONE)
+        {
+            int pass;
+            for (pass = 0; pass < 7; ++pass)
+                s_trial.row_total += PNG_PASS_ROWS(s_image.height, pass);
+        }
+        else
+        {
+            s_trial.row_total = s_image.height;
+        }
         s_trial.is_optim_trial = 1;
         pngx_set_write_fn(s_write_ptr, outfile, opng_write_data, NULL);
+        png_set_write_status_fn(s_write_ptr, opng_write_row);
         png_write_png(s_write_ptr, s_write_info_ptr, 0, NULL);
     }
     Catch (status)
@@ -1173,6 +1199,9 @@ opng_write_file(FILE *outfile,
             opng_os_unlink(s_process.trial_name);
         }
     }
+
+    /* Erase the trial progress percentage, if any. */
+    usr_progress(0, 0);
 
     /* Destroy the libpng structures. */
     png_destroy_write_struct(&s_write_ptr, &s_write_info_ptr);
@@ -1500,6 +1529,7 @@ opng_iterate(void)
                         continue;
                     usr_printf("  zc = %d  zm = %d  zs = %d  f = %d",
                                compr_level, mem_level, strategy, filter);
+                    s_process.iteration = counter;
                     usr_progress(counter, s_process.num_iterations);
                     ++counter;
                     if (opng_try_params(compr_level, mem_level,
